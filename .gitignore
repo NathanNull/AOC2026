@@ -1,0 +1,7 @@
+/target
+/src/inputs/*
+!/src/inputs/*-test.txt
+*_copied.rs
+template.rs
+/src/.env
+.env
