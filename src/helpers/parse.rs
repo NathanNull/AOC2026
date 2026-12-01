@@ -5,6 +5,8 @@ use std::{
     str::FromStr,
 };
 
+// TODO: fix this garbage
+
 trait ParserFn<'out, Out: 'out>: Fn(&str) -> Option<(Out, &str)> {
     fn box_clone(&self) -> Box<dyn ParserFn<'out, Out> + 'out>;
 }
