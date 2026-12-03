@@ -1,69 +1,107 @@
-use crate::helpers::range::Range;
+use crate::{
+    helpers::{range::Range, tuple::Tuple},
+    p,
+};
+use fancy_regex::Regex;
 use itertools::Itertools;
 use std::{
-    ops::{BitAnd, BitOr, Mul, Shl, Shr},
+    ops::{BitAnd, BitOr, Mul, Not, Shl, Shr},
     str::FromStr,
+    sync::Arc,
 };
 
-// TODO: fix this garbage
+pub trait ParserFriendly: Clone + Send + Sync {}
+impl<T: Clone + Send + Sync> ParserFriendly for T {}
 
-trait ParserFn<'out, Out: 'out>: Fn(&str) -> Option<(Out, &str)> {
-    fn box_clone(&self) -> Box<dyn ParserFn<'out, Out> + 'out>;
+trait ParserFn<Out: Tuple + 'static>:
+    Fn(&str) -> Option<(Out::Destructured, &str)> + Send + Sync
+{
+    fn box_clone(&self) -> Box<dyn ParserFn<Out>>;
 }
-impl<'out, Out: 'out, T: Fn(&str) -> Option<(Out, &str)> + Clone + 'out> ParserFn<'out, Out> for T {
-    fn box_clone(&self) -> Box<dyn ParserFn<'out, Out> + 'out> {
+impl<
+    Out: Tuple + 'static,
+    T: Fn(&str) -> Option<(Out::Destructured, &str)> + ParserFriendly + 'static,
+> ParserFn<Out> for T
+{
+    fn box_clone(&self) -> Box<dyn ParserFn<Out>> {
         Box::new(self.clone())
     }
 }
 
-pub struct Parser<'out, Out: 'out>(Box<dyn ParserFn<'out, Out> + 'out>);
+pub struct MultiParser<Out: Tuple + 'static>(Box<dyn ParserFn<Out>>);
+pub type Parser<Out> = MultiParser<(Out,)>;
 
-impl<'out, Out: 'out> Clone for Parser<'out, Out> {
+impl<Out: Tuple> Clone for MultiParser<Out> {
     fn clone(&self) -> Self {
         Self(self.0.box_clone())
     }
 }
 
-impl<'out, Out> Parser<'out, Out> {
-    pub fn parse<'a>(&self, input: &'a str) -> Option<(Out, &'a str)> {
+impl<Out: Tuple> MultiParser<Out> {
+    pub fn parse<'a>(&self, input: &'a str) -> Option<(Out::Destructured, &'a str)> {
         (self.0)(input)
     }
-    pub fn parse_full(&self, input: &str) -> Option<Out> {
-        let (out, res) = self.parse(input)?;
-        if res.is_empty() { Some(out) } else { None }
+    fn parse_raw<'a>(&self, input: &'a str) -> Option<(Out, &'a str)> {
+        (self.0)(input).map(|(o, res)| (Out::from_destructured(o), res))
     }
-    pub fn try_map<'t, T: 't>(self, func: impl Fn(Out) -> Option<T> + Clone + 't) -> Parser<'t, T>
-    where
-        'out: 't,
-    {
-        Parser(Box::new(move |input| {
-            let (out, res) = self.parse(input)?;
-            Some(((func)(out)?, res))
+    pub fn parse_full(&self, input: &str) -> Result<Out::Destructured, String> {
+        let (out, res) = self
+            .parse(input)
+            .ok_or_else(|| "Parser failed to parse".to_string())?;
+        if res.is_empty() {
+            Ok(out)
+        } else {
+            Err(format!("Some input remaining: '{res}'"))
+        }
+    }
+    fn map_raw<T: Tuple + 'static>(
+        self,
+        func: impl Fn(Out) -> Option<T> + ParserFriendly + 'static,
+    ) -> MultiParser<T> {
+        MultiParser(Box::new(move |input| {
+            let (out, res) = self.parse_raw(input)?;
+            Some(((func)(out)?.destructure(), res))
         }))
     }
-    pub fn map<'t, T: 't>(self, func: impl Fn(Out) -> T + Clone + 't) -> Parser<'t, T>
-    where
-        'out: 't,
-    {
+    pub fn try_map<T: 'static>(
+        self,
+        func: impl Fn(Out::Destructured) -> Option<T> + ParserFriendly + 'static,
+    ) -> Parser<T> {
+        self.map_raw(move |out| (func)(out.destructure()).map(|t| (t,)))
+    }
+    pub fn map<T: 'static>(
+        self,
+        func: impl Fn(Out::Destructured) -> T + ParserFriendly + 'static,
+    ) -> Parser<T> {
         self.try_map(move |out| Some((func)(out)))
     }
-    pub fn sep_by<Sep: 'out>(
+    pub fn sep_by<Sep: Tuple>(
         self,
-        sep: Parser<'out, Sep>,
+        sep: MultiParser<Sep>,
         range: impl Into<Range>,
-    ) -> Parser<'out, Vec<Out>> {
+    ) -> Parser<Vec<Out::Destructured>> {
         let range = range.into();
-        (self.clone() & ((sep >> self) * range.shift(-1))).map(move |(first, mut rest)| {
-            rest.insert(0, first);
+        let p1 = self.clone();
+        let p2 = (sep >> self) * range.shift(-1);
+        let p_total = p1.and_raw(p2);
+        let mut p = p_total.map(move |(first, (mut rest,))| {
+            rest.insert(0, first.destructure());
             rest
-        })
+        });
+        if range.contains(0) {
+            p = p | p!(()).map(|()| vec![]);
+        }
+        p
     }
-
-    pub fn matches<'t, T: Clone + 't>(self, tests: Vec<(Out, T)>, fail: T) -> Parser<'t, T>
+    pub fn matches<T: ParserFriendly, Tests: IntoIterator<Item = (Out::Destructured, T)>>(
+        self,
+        tests: Tests,
+        fail: T,
+    ) -> Parser<T>
     where
-        Out: PartialEq + Clone,
-        'out: 't,
+        Out::Destructured: PartialEq + ParserFriendly,
     {
+        let tests = tests.into_iter().collect::<Vec<_>>();
         self.map(move |out| {
             if let Some((_, success)) = tests.iter().find(|(o, _)| *o == out) {
                 success.clone()
@@ -72,54 +110,61 @@ impl<'out, Out> Parser<'out, Out> {
             }
         })
     }
-}
-
-impl<'o, O1: 'o, O2: 'o> BitAnd<Parser<'o, O2>> for Parser<'o, O1> {
-    type Output = Parser<'o, (O1, O2)>;
-
-    fn bitand(self, rhs: Parser<'o, O2>) -> Self::Output {
-        Parser(Box::new(move |input| {
-            self.parse(input)
-                .and_then(|(o1, res)| Some((o1, rhs.parse(res)?)))
+    pub fn maybe(self) -> Parser<Option<Out::Destructured>>
+    where
+        Out::Destructured: ParserFriendly,
+    {
+        (self * (0..=1)).map(|v| v.first().cloned())
+    }
+    fn and_raw<O2: Tuple>(self, rhs: MultiParser<O2>) -> MultiParser<(Out, O2)> {
+        MultiParser(Box::new(move |input| {
+            self.parse_raw(input)
+                .and_then(|(o1, res)| Some((o1, rhs.parse_raw(res)?)))
                 .map(|(o1, (o2, res))| ((o1, o2), res))
         }))
     }
 }
 
-impl<'o, Out: 'o> BitOr<Parser<'o, Out>> for Parser<'o, Out> {
-    type Output = Parser<'o, Out>;
+impl<O1: Tuple, O2: Tuple> BitAnd<MultiParser<O2>> for MultiParser<O1> {
+    type Output = MultiParser<O1::Concat<O2>>;
 
-    fn bitor(self, rhs: Parser<'o, Out>) -> Self::Output {
-        Parser(Box::new(move |input| {
+    fn bitand(self, rhs: MultiParser<O2>) -> Self::Output {
+        self.and_raw(rhs).map_raw(|(o1, o2)| Some(o1.concat(o2)))
+    }
+}
+
+impl<Out: Tuple> BitOr<MultiParser<Out>> for MultiParser<Out> {
+    type Output = MultiParser<Out>;
+
+    fn bitor(self, rhs: MultiParser<Out>) -> Self::Output {
+        MultiParser(Box::new(move |input| {
             self.parse(input).or_else(|| rhs.parse(input))
         }))
     }
 }
 
-impl<'o, O1: 'o, O2: 'o> Shr<Parser<'o, O2>> for Parser<'o, O1> {
-    type Output = Parser<'o, O2>;
+impl<O1: Tuple, O2: Tuple> Shr<MultiParser<O2>> for MultiParser<O1> {
+    type Output = MultiParser<O2>;
 
-    fn shr(self, rhs: Parser<'o, O2>) -> Self::Output {
-        #[allow(clippy::suspicious_arithmetic_impl)] // Yes, really, this is supposed to be bit_and
-        (self & rhs).map(|(_, o2)| o2)
+    fn shr(self, rhs: MultiParser<O2>) -> Self::Output {
+        !self & rhs
     }
 }
 
-impl<'o, O1: 'o, O2: 'o> Shl<Parser<'o, O2>> for Parser<'o, O1> {
-    type Output = Parser<'o, O1>;
+impl<O1: Tuple, O2: Tuple> Shl<MultiParser<O2>> for MultiParser<O1> {
+    type Output = MultiParser<O1>;
 
-    fn shl(self, rhs: Parser<'o, O2>) -> Self::Output {
-        #[allow(clippy::suspicious_arithmetic_impl)] // Yes, really, this is supposed to be bit_and
-        (self & rhs).map(|(o1, _)| o1)
+    fn shl(self, rhs: MultiParser<O2>) -> Self::Output {
+        self.and_raw(!rhs).map_raw(|(o1, _)| Some(o1))
     }
 }
 
-impl<'o, Out: 'o, R: Into<Range>> Mul<R> for Parser<'o, Out> {
-    type Output = Parser<'o, Vec<Out>>;
+impl<Out: Tuple, R: Into<Range>> Mul<R> for MultiParser<Out> {
+    type Output = Parser<Vec<Out::Destructured>>;
 
     fn mul(self, rhs: R) -> Self::Output {
         let range = rhs.into();
-        Parser(Box::new(move |mut input| {
+        MultiParser(Box::new(move |mut input| {
             let mut res = vec![];
             while res.len() <= range.max() {
                 if let Some((out, rem)) = self.parse(input) {
@@ -138,9 +183,17 @@ impl<'o, Out: 'o, R: Into<Range>> Mul<R> for Parser<'o, Out> {
     }
 }
 
-impl<'f, F: Fn(char) -> bool + Clone + 'f> From<F> for Parser<'f, char> {
+impl<Out: Tuple> Not for MultiParser<Out> {
+    type Output = MultiParser<()>;
+
+    fn not(self) -> Self::Output {
+        self.map_raw(|_| Some(()))
+    }
+}
+
+impl<F: Fn(char) -> bool + ParserFriendly + 'static> From<F> for Parser<char> {
     fn from(pred: F) -> Self {
-        Parser(Box::new(move |input| {
+        MultiParser(Box::new(move |input| {
             let c = input.chars().next()?;
             if (pred)(c) {
                 Some((c, &input[1..]))
@@ -151,47 +204,90 @@ impl<'f, F: Fn(char) -> bool + Clone + 'f> From<F> for Parser<'f, char> {
     }
 }
 
-impl From<char> for Parser<'static, char> {
+impl From<char> for Parser<char> {
     fn from(c: char) -> Self {
         (move |test| test == c).into()
     }
 }
 
-impl From<()> for Parser<'static, ()> {
+impl From<()> for MultiParser<()> {
     fn from(_: ()) -> Self {
-        Parser(Box::new(|input| Some(((), input))))
+        MultiParser(Box::new(|input| Some(((), input))))
     }
 }
 
 #[macro_export]
 macro_rules! p {
     ($v: expr) => {
-        Parser::from($v)
+        $crate::helpers::parse::MultiParser::from($v)
     };
 }
 
-pub fn p_oneof(c: impl IntoIterator<Item = char>) -> Parser<'static, char> {
+pub fn p_oneof(c: impl IntoIterator<Item = char>) -> Parser<char> {
     let chars = c.into_iter().collect::<Vec<_>>();
     (move |c| chars.contains(&c)).into()
 }
 
-pub fn p_string(s: impl Into<String>) -> Parser<'static, String> {
-    s.into()
-        .chars()
-        .map(|c| p!(c).map(|c| c.to_string()))
-        .reduce(|acc, p| (acc & p).map(|(s1, s2)| s1 + &s2))
-        .unwrap_or(p!(()).map(|_| String::new()))
+pub fn p_bool(c_true: char, c_false: impl IntoIterator<Item = char>) -> Parser<bool> {
+    p_oneof(c_false.into_iter().chain([c_true])).map(move |c|c == c_true)
 }
 
-pub fn p_alnum() -> Parser<'static, String> {
-    (p!(|c: char| c.is_alphanumeric()) * (1..)).map(|r| r.iter().join(""))
+pub trait ParserIterator<Out: Tuple + 'static>: Iterator<Item = MultiParser<Out>> + Sized {
+    fn to_vec(self) -> Parser<Vec<Out::Destructured>> {
+        let parsers = self.collect::<Vec<_>>();
+        MultiParser(Box::new(move |mut input| {
+            let mut out = vec![];
+            for parser in &parsers {
+                let (o_n, res) = parser.parse(input)?;
+                input = res;
+                out.push(o_n);
+            }
+            Some((out, input))
+        }))
+    }
+}
+impl<Out: Tuple + 'static, T: Iterator<Item = MultiParser<Out>>> ParserIterator<Out> for T {}
+
+impl<'a> From<&'a str> for Parser<String> {
+    fn from(value: &'a str) -> Self {
+        value.to_string().into()
+    }
 }
 
-pub fn p_newline() -> Parser<'static, char> {
+impl From<String> for Parser<String> {
+    fn from(value: String) -> Self {
+        value
+            .chars()
+            .map(Parser::from)
+            .to_vec()
+            .map(|chars| chars.into_iter().collect::<String>())
+    }
+}
+
+pub fn p_regex(s: impl Into<String>) -> Parser<String> {
+    let regex = Regex::new(&s.into()).expect("Invalid regex argument");
+    MultiParser(Box::new(move |input| {
+        if let Some(Ok(m)) = regex
+            .find_iter(input)
+            .find(|m| m.as_ref().is_ok_and(|m| m.start() == 0))
+        {
+            let match_str = m.as_str();
+            Some((match_str.to_string(), &input[match_str.len()..]))
+        } else {
+            None
+        }
+    }))
+}
+
+pub fn p_alnum() -> Parser<Arc<str>> {
+    (p!(|c: char| c.is_alphanumeric()) * (1..)).map(|r| Arc::from(r.iter().join("").as_str()))
+}
+
+pub fn p_newline() -> Parser<char> {
     (p!('\r') * (0..=1)) >> p!('\n')
 }
 
-pub fn p_n<'a, Int: FromStr + 'a>() -> Parser<'a, Int> {
+pub fn p_n<Int: FromStr>() -> Parser<Int> {
     ((p!('-') * (0..=1)) & (p!(|c: char| c.is_ascii_digit()) * ..))
         .try_map(|(sign, chars)| sign.into_iter().chain(chars).join("").parse::<Int>().ok())
 }

@@ -2,6 +2,8 @@ pub mod grid;
 pub mod math;
 pub mod parse;
 pub mod range;
+pub mod search;
+mod tuple;
 
 #[allow(dead_code)]
 pub fn first_n<const N: usize, T: Default + Copy>(iter: &mut impl Iterator<Item = T>) -> [T; N] {
