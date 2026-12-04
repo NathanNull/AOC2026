@@ -385,7 +385,7 @@ impl<T> Grid<T> {
 
     pub fn size(&self) -> Point {
         Point(
-            self.entries.get(0).map(|r| r.len()).unwrap_or_default() as i64,
+            self.entries.first().map(|r| r.len()).unwrap_or_default() as i64,
             self.entries.len() as i64,
         )
     }
