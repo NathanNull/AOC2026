@@ -1,7 +1,7 @@
 use find_folder::Search;
 use std::{error::Error, fs::read_to_string};
 
-const INFO: (usize, usize, usize) = (4, 2, 0);
+const INFO: (usize, usize, usize) = (5, 2, 0);
 const DAY: usize = INFO.0;
 const PART: usize = INFO.1;
 const IS_TEST: bool = INFO.2 == 1;
@@ -15,7 +15,7 @@ macro_rules! dayload {
     };
 }
 
-dayload!(day1, day2, day3, day4);
+dayload!(day1, day2, day3, day4, day5);
 
 pub mod helpers;
 
