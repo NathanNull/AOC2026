@@ -56,7 +56,8 @@ fn reachable_iter(
         let new_val = op.operate(val);
         if reach_set
             .get(&new_val)
-            .is_none_or(|p| p.is_some_and(|p| presses.is_some_and(|cpr| cpr > p)))
+            .and_then(|p| *p)
+            .is_none_or(|p| presses.is_some_and(|cpr| cpr > p))
         {
             reachable_iter(new_val, ops, presses.map(|p| p - 1), reach_set);
         }

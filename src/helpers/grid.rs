@@ -266,7 +266,7 @@ impl<T> Grid<T> {
         if x < 0 || y < 0 {
             return None;
         }
-        *self.entries.get_mut(x as usize)?.get_mut(y as usize)? = ele;
+        *self.entries.get_mut(y as usize)?.get_mut(x as usize)? = ele;
         Some(())
     }
 
