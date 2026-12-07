@@ -6,7 +6,7 @@ use crate::helpers::{
 use std::{
     collections::HashMap,
     fmt::Display,
-    ops::{Add, AddAssign, Mul, Sub},
+    ops::{Add, AddAssign, Mul, Sub, Div},
 };
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Hash, PartialOrd, Ord)]
@@ -65,6 +65,14 @@ impl Mul<i64> for Point {
 
     fn mul(self, rhs: i64) -> Self::Output {
         Point(self.0 * rhs, self.1 * rhs)
+    }
+}
+
+impl Div<i64> for Point {
+    type Output = Point;
+
+    fn div(self, rhs: i64) -> Self::Output {
+        Point(self.0 / rhs, self.1 / rhs)
     }
 }
 
