@@ -15,7 +15,7 @@ macro_rules! dayload {
     };
 }
 
-dayload!(day1, day2, day3, day4, day5, day6, day7);
+dayload!(day1, day2, day3, day4, day5, day6, day7, day8);
 
 pub mod helpers;
 

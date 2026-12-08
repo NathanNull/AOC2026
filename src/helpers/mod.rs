@@ -1,5 +1,6 @@
 pub mod grid;
 pub mod math;
+pub mod matrix;
 pub mod parse;
 pub mod range;
 pub mod search;
