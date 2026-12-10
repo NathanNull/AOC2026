@@ -1,12 +1,10 @@
 use crate::helpers::{
-    math::gcd,
-    parse::{Parser, p_newline, p_oneof},
-    search::{GraphNode, a_star, dijkstra, floodfill},
+    math::gcd, parse::{Parser, p_newline, p_oneof}, search::{GraphNode, a_star, dijkstra, floodfill, floodstra},
 };
 use std::{
     collections::HashMap,
     fmt::Display,
-    ops::{Add, AddAssign, Mul, Sub, Div},
+    ops::{Add, AddAssign, Div, Mul, Sub},
 };
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Hash, PartialOrd, Ord)]
@@ -423,6 +421,24 @@ impl<T> Grid<T> {
         )
     }
 
+    fn neighbours<'a>(
+        &'a self,
+        n: Point,
+        is_open: &impl Fn(Option<&'a T>, Point) -> bool,
+    ) -> Vec<(Point, usize)> {
+        Direction::iter()
+            .into_iter()
+            .filter_map(|d| {
+                let new_pos = n + d.offset();
+                if (is_open)(self.get(new_pos), new_pos) {
+                    Some((new_pos, 1))
+                } else {
+                    None
+                }
+            })
+            .collect()
+    }
+
     pub fn a_star<'a>(
         &'a self,
         start: Point,
@@ -430,19 +446,7 @@ impl<T> Grid<T> {
         is_open: impl Fn(Option<&'a T>, Point) -> bool,
     ) -> Option<(Vec<Point>, usize)> {
         a_star(
-            |n| {
-                Direction::iter()
-                    .into_iter()
-                    .filter_map(|d| {
-                        let new_pos = n + d.offset();
-                        if (is_open)(self.get(new_pos), new_pos) {
-                            Some((new_pos, 1))
-                        } else {
-                            None
-                        }
-                    })
-                    .collect()
-            },
+            |n| self.neighbours(n, &is_open),
             start,
             end,
             |p| (*p - end).manhattan_magnitude() as usize,
@@ -460,20 +464,18 @@ impl<T> Grid<T> {
                 if (is_edge)(self.get(n), n) {
                     return vec![];
                 }
-                Direction::iter()
-                    .into_iter()
-                    .filter_map(|d| {
-                        let new_pos = n + d.offset();
-                        if (is_open)(self.get(new_pos), new_pos) {
-                            Some((new_pos, 1))
-                        } else {
-                            None
-                        }
-                    })
-                    .collect()
+                self.neighbours(n, &is_open)
             },
             start,
         )
+    }
+
+    pub fn floodstra<'a>(
+        &'a self,
+        end: Point,
+        is_open: impl Fn(Option<&'a T>, Point) -> bool,
+    ) -> HashMap<Point, (Option<Point>, usize)> {
+        floodstra(|n| self.neighbours(n, &is_open), end)
     }
 }
 

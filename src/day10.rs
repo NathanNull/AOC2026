@@ -1,7 +1,11 @@
+use std::collections::HashMap;
+
 use itertools::Itertools;
 
 use crate::helpers::{
-    grid::{Direction as Dir, Grid, GridDisplay, MaybePOI, Point}, parse::*, search::{GraphNode, a_star, dijkstra},
+    grid::{Direction as Dir, Grid, GridDisplay, MaybePOI, Point},
+    parse::*,
+    search::{GraphNode, a_star, dijkstra, floodstra},
 };
 
 #[derive(PartialEq)]
@@ -53,7 +57,7 @@ pub fn main(input: String, #[allow(unused_variables)] pt1: bool) {
             .map(|(p, _)| *p)
             .collect_vec();
 
-        let steps =  if pt1 {
+        let steps = if pt1 {
             do_grid_pt1(grid, robots, goals)
         } else {
             do_grid_pt2(grid, robots, goals)
@@ -84,6 +88,13 @@ struct RobotPosns(Vec<Point>);
 impl GraphNode for RobotPosns {}
 
 fn do_grid_pt2(grid: Grid<Tile>, robots: Vec<Point>, goals: Vec<Point>) -> usize {
+    let path_caches: HashMap<Point, usize> = HashMap::from_iter(
+        goals
+            .iter()
+            .flat_map(|g| grid.floodstra(*g, |t, _| t == Some(&Tile::Path)))
+            .map(|(p, (_, d))| (p, d)),
+    );
+
     let res = a_star::<RobotPosns, usize>(
         |posns| {
             Dir::iter()
@@ -110,11 +121,12 @@ fn do_grid_pt2(grid: Grid<Tile>, robots: Vec<Point>, goals: Vec<Point>) -> usize
         },
         RobotPosns(robots),
         (&|ps: &RobotPosns| ps.0.iter().all(|p| goals.contains(p))) as &dyn Fn(&RobotPosns) -> bool,
-        // A better heuristic would probably be precomputing the actual path distances
-        // and using the largest of those. Not sure how much of a speedup that would actually give.
-        |ps| ps.0.iter().map(|p| {
-            goals.iter().map(|g| (*p - *g).manhattan_magnitude() as usize).min().unwrap()
-        }).max().unwrap()
+        |ps| {
+            ps.0.iter()
+                .map(|p| *path_caches.get(p).unwrap())
+                .max()
+                .unwrap()
+        },
     );
     // println!("{res:?}");
     if let Some((_, b)) = res {
