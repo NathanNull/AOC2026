@@ -1,32 +1,120 @@
-use std::collections::{HashMap, HashSet};
-
 use crate::helpers::parse::*;
 
+enum Operation {
+    Add(i64),
+    SubFrom(i64),
+}
+
+impl Operation {
+    fn run(&self, val: i64) -> i64 {
+        match self {
+            Self::Add(n) => val + n,
+            Self::SubFrom(n) => n - val,
+        }
+    }
+
+    fn reverse(&self, (min, max): (i64, i64)) -> (i64, i64) {
+        match self {
+            Self::Add(n) => (min.saturating_sub(*n), max.saturating_sub(*n)),
+            Self::SubFrom(n) => (n.saturating_sub(max), n.saturating_sub(min)),
+        }
+    }
+}
+
+enum Condition {
+    Greater(i64),
+    Less(i64),
+    Always,
+}
+
+impl Condition {
+    fn matches(&self, val: i64) -> bool {
+        match self {
+            Self::Always => true,
+            Self::Greater(n) => val > *n,
+            Self::Less(n) => val < *n,
+        }
+    }
+
+    fn match_range(&self) -> (i64, i64) {
+        match self {
+            Self::Always => (i64::MIN, i64::MAX),
+            Self::Greater(n) => (n + 1, i64::MAX),
+            Self::Less(n) => (i64::MIN, n - 1),
+        }
+    }
+
+    fn skip_range(&self) -> Option<(i64, i64)> {
+        match self {
+            Self::Always => None,
+            Self::Greater(n) => Some((i64::MIN, *n)),
+            Self::Less(n) => Some((*n, i64::MAX)),
+        }
+    }
+}
+
+struct Instruction(Operation, Condition);
+
+impl Instruction {
+    fn eval(&self, val: i64) -> i64 {
+        if self.1.matches(val) {
+            self.0.run(val)
+        } else {
+            val
+        }
+    }
+
+    fn reverse(&self, after: Vec<(i64, i64)>) -> Vec<(i64, i64)> {
+        fn intersect((min1, max1): (i64, i64), (min2, max2): (i64, i64)) -> Option<(i64, i64)> {
+            let min = min1.max(min2);
+            let max = max1.min(max2);
+            (min <= max).then_some((min, max))
+        }
+
+        let mut before = vec![];
+
+        for range in after {
+            let bf_op = self.0.reverse(range);
+
+            let match_r = self.1.match_range();
+            let skip_r = self.1.skip_range();
+
+            if let Some(r) = intersect(match_r, bf_op) {
+                before.push(r);
+            }
+
+            if let Some(r) = skip_r.and_then(|sr| intersect(sr, range)) {
+                before.push(r);
+            }
+        }
+
+        before
+    }
+}
+
 pub fn main(input: String, #[allow(unused_variables)] pt1: bool) {
-    let operand = p_n::<i64>().map(Some) | p_regex("acc").map(|_| None);
-    let line = p_regex("acc = ") >> operand.clone()
-        & (p_oneof([' ']) >> p_bool('+', ['-']) << p_oneof([' ']))
-        & operand
-        & (p_regex(" if acc ") >> p_bool('>', ['<']) << p_oneof([' ']) & p_n::<i64>()).maybe();
-    let parser = line.sep_by(p_newline(), ..);
+    let line = p_regex("acc = ")
+        >> ((p_regex("acc") >> p_regex(" \\+ ") >> p_n::<i64>()).map(Operation::Add)
+            | (p_n::<i64>() << p_regex(" \\- ") << p_regex("acc")).map(Operation::SubFrom))
+        & (p_regex(" if acc ") >> p_bool('>', ['<']) << p_oneof([' ']) & p_n::<i64>())
+            .maybe()
+            .map(|c| match c {
+                None => Condition::Always,
+                Some((true, n)) => Condition::Greater(n),
+                Some((false, n)) => Condition::Less(n),
+            });
+    let parser = line.map(|(a, b)| Instruction(a, b)).sep_by(p_newline(), ..);
     let instrs = parser.parse_full(&input).unwrap();
 
     if pt1 {
         let mut acc = 2026;
-        for (lhs, add, rhs, cond) in instrs {
-            if let Some((gt, val)) = cond
-                && if gt { acc <= val } else { acc >= val }
-            {
-                continue;
-            }
-            acc = eval_op(lhs, add, rhs, acc);
+        for instr in instrs {
+            acc = instr.eval(acc);
         }
         println!("Final val: {acc}");
     } else {
-        let n_choices = instrs.iter().filter(|(_, _, _, c)| c.is_some()).count();
-        println!("choices: {n_choices}");
         // 128266496858668 is too low, wtf
-        println!("Vals(1): {}", get_ids(&instrs, 2026));
+        println!("Vals(1): {}", get_ids_rev(&instrs, vec![(2026, 2026)]));
         // println!(
         //     "Vals: {}",
         //     get_ids_rev(&instrs, 2026, &mut HashMap::new()).len()
@@ -34,162 +122,34 @@ pub fn main(input: String, #[allow(unused_variables)] pt1: bool) {
     }
 }
 
-type Cond = Option<(bool, i64)>;
-fn get_ids_rev(
-    ops: &[(Option<i64>, bool, Option<i64>, Cond)],
-    target: i64,
-    cache: &mut HashMap<(usize, i64), HashSet<i64>>,
-) -> HashSet<i64> {
-    if let Some(cached) = cache.get(&(ops.len(), target)) {
-        println!("Cache hit!"); // cache doesn't do anything apparently :(
-        return cached.clone();
-    }
+fn get_ids_rev(ops: &[Instruction], ranges: Vec<(i64, i64)>) -> usize {
+    println!("Left: {}, Ranges: {}", ops.len(), ranges.len());
 
-    if ops.len() == 90 {
-        println!("yay {}", ops.len());
-    }
-
-    let (lhs, add, rhs, cond) = match ops.last() {
-        Some(l) => *l,
-        None => return HashSet::from_iter([target]),
+    let instr = match ops.last() {
+        Some(l) => l,
+        None => return ranges.iter().map(|(min, max)| max - min + 1).sum::<i64>() as usize,
     };
 
-    let fail_case = if cond.is_some_and(|(gt, val)| (gt && target <= val) || (!gt && target >= val))
-    {
-        HashSet::from_iter([target])
-    } else {
-        HashSet::new()
-    };
+    let before = instr.reverse(ranges);
 
-    let success_val = match (lhs, rhs) {
-        (None, None) => {
-            if target == 0 {
-                todo!()
-            } else {
-                return fail_case;
-            }
-        }
-        (Some(lhs), Some(rhs)) => {
-            if target == (if add { lhs + rhs } else { lhs - rhs }) {
-                todo!()
-            } else {
-                return fail_case;
-            }
-        }
-        (None, Some(mut lhs)) => {
-            if !add {
-                lhs *= -1
-            }
-            target - lhs
-        }
-        (Some(rhs), None) => {
-            if add {
-                target - rhs
-            } else {
-                rhs - target
-            }
-        }
-    };
-
-    let prec_vals = if let Some((gt, val)) = cond {
-        let mut res = vec![];
-        if (gt && success_val > val) || (!gt && success_val < val) {
-            res.push(success_val);
-        }
-        if (gt && target <= val) || (!gt && target >= val) {
-            res.push(target);
-        }
-        res
-    } else {
-        vec![success_val]
-    };
-
-    let ret = HashSet::from_iter(
-        prec_vals
-            .into_iter()
-            .flat_map(|v| get_ids_rev(&ops[0..ops.len() - 1], v, cache)),
-    );
-    cache.insert((ops.len(), target), ret.clone());
-    ret
+    get_ids_rev(&ops[0..ops.len() - 1], merge(before))
 }
 
-fn get_ids(ops: &[(Option<i64>, bool, Option<i64>, Cond)], target: i64) -> usize {
-    let mut ranges = HashMap::from_iter([((i64::MIN, i64::MAX), 1)]);
-    for (i, &(lhs, add, rhs, cond)) in ops.iter().enumerate() {
-        let mut new_ranges = HashMap::new();
-        for ((min, max), count) in ranges {
-            if min == max {
-                let res = eval_op(lhs, add, rhs, min);
-                *new_ranges.entry((res, res)).or_default() += count;
-            } else if let Some((gt, val)) = cond {
-                match (min <= val, max >= val, gt) {
-                    (false, _, true) | (_, false, false) => {
-                        // println!("case 1 {min} {max} {val}");
-                        *new_ranges
-                            .entry(eval_op_range(lhs, add, rhs, min, max))
-                            .or_default() += count;
-                    }
-                    (false, _, false) | (_, false, true) => {
-                        // println!("case 2 {min} {max} {val}");
-                        *new_ranges.entry((min, max)).or_default() += count;
-                    }
-                    (true, true, true) => {
-                        // println!("case 3 {min} {max} {val}");
-                        *new_ranges.entry((min, val)).or_default() += count;
-                        if max > val {
-                            *new_ranges
-                                .entry(eval_op_range(lhs, add, rhs, val + 1, max))
-                                .or_default() += count;
-                        }
-                    }
-                    (true, true, false) => {
-                        // println!("case 4 {min} {max} {val}");
-                        *new_ranges.entry((val, max)).or_default() += count;
-                        if min < val {
-                            *new_ranges
-                                .entry(eval_op_range(lhs, add, rhs, min, val - 1))
-                                .or_default() += count;
-                        }
-                    }
-                }
-            } else {
-                *new_ranges
-                    .entry(eval_op_range(lhs, add, rhs, min, max))
-                    .or_default() += count;
-            }
+fn merge(mut ranges: Vec<(i64, i64)>) -> Vec<(i64, i64)> {
+    ranges.sort_by_key(|r| r.0);
+
+    let mut merged: Vec<(i64, i64)> = vec![];
+
+    for range in ranges {
+        if let Some(r) = merged.last_mut()
+            && range.0 <= r.1 + 1
+        {
+            let new_end = r.1.max(range.1);
+            *r = (r.0, new_end);
+        } else {
+            merged.push(range);
         }
-        new_ranges.remove(&(i64::MAX, i64::MAX));
-        new_ranges.remove(&(i64::MIN, i64::MIN));
-        ranges = new_ranges;
-
-        // println!(
-        //     "yeah {i}/{} ({}) {lhs:?} {add} {rhs:?} {cond:?}",
-        //     ops.len(),
-        //     ranges.values().sum::<usize>()
-        // );
-        // println!("{ranges:?}\n\n");
     }
 
-    ranges
-        .into_iter()
-        .filter(|&((min, max), _)| min <= target && max >= target)
-        .map(|(_, count)| count)
-        .sum()
-}
-
-fn eval_op(lhs: Option<i64>, add: bool, rhs: Option<i64>, acc: i64) -> i64 {
-    let lhs = lhs.unwrap_or(acc);
-    let rhs = rhs.unwrap_or(acc);
-    if add {
-        lhs.saturating_add(rhs)
-    } else {
-        lhs.saturating_sub(rhs)
-    }
-}
-
-fn eval_op_range(lhs: Option<i64>, add: bool, rhs: Option<i64>, min: i64, max: i64) -> (i64, i64) {
-    assert!(min <= max, "{min} should be lt {max}");
-    let r_min = eval_op(lhs, add, rhs, min);
-    let r_max = eval_op(lhs, add, rhs, max);
-    (r_min.min(r_max), r_min.max(r_max))
+    merged
 }

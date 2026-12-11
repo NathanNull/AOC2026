@@ -1,5 +1,7 @@
 use crate::helpers::{
-    math::gcd, parse::{Parser, p_newline, p_oneof}, search::{GraphNode, a_star, dijkstra, floodfill, floodstra},
+    math::gcd,
+    parse::{Parser, p_newline, p_oneof},
+    search::{GraphNode, a_star, dijkstra, floodfill, floodstra},
 };
 use std::{
     collections::HashMap,
@@ -183,6 +185,7 @@ pub enum Direction {
 }
 
 use Direction as D;
+use itertools::Itertools;
 
 #[allow(dead_code)]
 impl Direction {
@@ -202,6 +205,16 @@ impl Direction {
             D::Down => Point(0, 1),
             D::Right => Point(1, 0),
             D::Left => Point(-1, 0),
+        }
+    }
+
+    pub const fn from_offset(offset: Point) -> Self {
+        match offset {
+            Point(0, -1) => D::Up,
+            Point(0, 1) => D::Down,
+            Point(1, 0) => D::Right,
+            Point(-1, 0) => D::Left,
+            _ => panic!("Invalid offset"),
         }
     }
 
@@ -237,6 +250,7 @@ impl Direction {
     }
 }
 
+#[derive(Clone)]
 pub struct Grid<T> {
     top_left: Point,
     entries: Vec<Vec<T>>,
@@ -260,11 +274,22 @@ impl<Inner, POI> MaybePOI for (Inner, Option<POI>) {
 type POIVec<P> = Vec<(Point, P)>;
 
 impl<T> Grid<T> {
+    pub fn top_left(&self) -> Point {
+        self.top_left
+    }
+
     pub fn get(&self, point: Point) -> Option<&T> {
         let offset = point - self.top_left;
         self.entries
             .get(usize::try_from(offset.y()).ok()?)?
             .get(usize::try_from(offset.x()).ok()?)
+    }
+
+    pub fn get_mut(&mut self, point: Point) -> Option<&mut T> {
+        let offset = point - self.top_left;
+        self.entries
+            .get_mut(usize::try_from(offset.y()).ok()?)?
+            .get_mut(usize::try_from(offset.x()).ok()?)
     }
 
     pub fn insert(&mut self, point: Point, ele: T) -> Option<()> {
@@ -281,6 +306,27 @@ impl<T> Grid<T> {
             top_left: Point::origin(),
             entries,
         })
+    }
+
+    pub fn expand(self, ele: T) -> Self
+    where
+        T: Clone,
+    {
+        let wall = (0..self.size().0 + 2).map(|_| ele.clone()).collect_vec();
+        Self {
+            top_left: self.top_left,
+            entries: [wall.clone()]
+                .into_iter()
+                .chain(self.entries.into_iter().map(|r| {
+                    [ele.clone()]
+                        .into_iter()
+                        .chain(r)
+                        .chain([ele.clone()])
+                        .collect_vec()
+                }))
+                .chain([wall])
+                .collect_vec(),
+        }
     }
 
     pub fn get_pois(self) -> (Grid<T::Inner>, POIVec<T::POI>)
@@ -320,6 +366,24 @@ impl<T> Grid<T> {
                 .enumerate()
                 .map(move |(x, entry)| (Point(x as i64, y as i64) + self.top_left, entry))
         })
+    }
+
+    pub fn neighbours(&self, point: Point) -> impl Iterator<Item = Point> {
+        Direction::iter()
+            .map(|d| point + d.offset()).into_iter()
+            .filter(|p| self.get(*p).is_some())
+    }
+
+    pub fn points_mut(&mut self) -> impl Iterator<Item = (Point, &mut T)> {
+        let tl = self.top_left;
+        self.entries
+            .iter_mut()
+            .enumerate()
+            .flat_map(move |(y, row)| {
+                row.iter_mut()
+                    .enumerate()
+                    .map(move |(x, entry)| (Point(x as i64, y as i64) + tl, entry))
+            })
     }
 
     pub fn points_where<F: Fn(&T) -> bool + Clone + 'static>(
@@ -421,7 +485,7 @@ impl<T> Grid<T> {
         )
     }
 
-    fn neighbours<'a>(
+    fn search_neighbours<'a>(
         &'a self,
         n: Point,
         is_open: &impl Fn(Option<&'a T>, Point) -> bool,
@@ -446,7 +510,7 @@ impl<T> Grid<T> {
         is_open: impl Fn(Option<&'a T>, Point) -> bool,
     ) -> Option<(Vec<Point>, usize)> {
         a_star(
-            |n| self.neighbours(n, &is_open),
+            |n| self.search_neighbours(n, &is_open),
             start,
             end,
             |p| (*p - end).manhattan_magnitude() as usize,
@@ -464,7 +528,7 @@ impl<T> Grid<T> {
                 if (is_edge)(self.get(n), n) {
                     return vec![];
                 }
-                self.neighbours(n, &is_open)
+                self.search_neighbours(n, &is_open)
             },
             start,
         )
@@ -475,7 +539,7 @@ impl<T> Grid<T> {
         end: Point,
         is_open: impl Fn(Option<&'a T>, Point) -> bool,
     ) -> HashMap<Point, (Option<Point>, usize)> {
-        floodstra(|n| self.neighbours(n, &is_open), end)
+        floodstra(|n| self.search_neighbours(n, &is_open), end)
     }
 }
 
