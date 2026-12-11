@@ -25,6 +25,7 @@ pub fn main(input: String, #[allow(unused_variables)] pt1: bool) {
     } else {
         let n_choices = instrs.iter().filter(|(_, _, _, c)| c.is_some()).count();
         println!("choices: {n_choices}");
+        // 128266496858668 is too low, wtf
         println!("Vals(1): {}", get_ids(&instrs, 2026));
         // println!(
         //     "Vals: {}",
@@ -160,6 +161,7 @@ fn get_ids(ops: &[(Option<i64>, bool, Option<i64>, Cond)], target: i64) -> usize
         new_ranges.remove(&(i64::MAX, i64::MAX));
         new_ranges.remove(&(i64::MIN, i64::MIN));
         ranges = new_ranges;
+
         // println!(
         //     "yeah {i}/{} ({}) {lhs:?} {add} {rhs:?} {cond:?}",
         //     ops.len(),

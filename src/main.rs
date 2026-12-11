@@ -1,7 +1,7 @@
 use find_folder::Search;
 use std::{error::Error, fs::read_to_string};
 
-const INFO: (usize, usize, usize) = (11, 2, 0);
+const INFO: (usize, usize, usize) = (9, 2, 0);
 const DAY: usize = INFO.0;
 const PART: usize = INFO.1;
 const IS_TEST: bool = INFO.2 == 1;

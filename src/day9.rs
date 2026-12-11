@@ -3,7 +3,9 @@ use std::collections::HashMap;
 use itertools::Itertools;
 
 use crate::helpers::{
-    grid::{Direction as Dir, Grid, GridDisplay, Point}, parse::*, search::{dijkstra, floodfill},
+    grid::{Direction as Dir, Grid, GridDisplay, Point},
+    parse::*,
+    search::dijkstra,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -102,15 +104,16 @@ pub fn main(input: String, #[allow(unused_variables)] pt1: bool) {
     while let Some(none_p) = { grid.points().find(|(_, p)| p.is_none()).map(|(p, _)| p) } {
         let mut target_pos = none_p;
         let mut last_dir = None;
-        println!("{grid}");
+        // println!("{grid}");
         println!(
             "Tiles remaining: {}",
             grid.points().filter(|(_, p)| p.is_none()).count()
         );
         loop {
+            println!("Target is {target_pos:?}");
             let f = fits(&grid, target_pos, false).collect_vec();
             for option in f {
-                // println!("Guessing {target_pos:?} as {option:?}");
+                println!("Guessing {target_pos:?} as {option:?}");
                 grid.insert(target_pos, Some(option));
                 if populate_board(
                     &mut grid,
@@ -136,7 +139,7 @@ pub fn main(input: String, #[allow(unused_variables)] pt1: bool) {
         }
     }
 
-    println!("{grid}");
+    // println!("{grid}");
     println!("Time: {}", time_board(&grid));
 }
 
@@ -167,6 +170,7 @@ fn fits(
             Some(None) => (),
         }
     }
+
     Tile::iter().into_iter().filter(move |t| {
         Dir::iter().into_iter().enumerate().all(|(i, d)| {
             if let Some(o) = outputs[i] {
@@ -252,8 +256,9 @@ fn detect_partition(grid: &Grid<Option<Tile>>, start: Point, stile: Tile, target
             outputs
         },
         start,
-        target
-    ).is_some()
+        target,
+    )
+    .is_some()
 }
 
 impl GridDisplay for Option<Tile> {
