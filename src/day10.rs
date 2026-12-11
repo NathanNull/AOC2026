@@ -3,9 +3,9 @@ use std::collections::HashMap;
 use itertools::Itertools;
 
 use crate::helpers::{
-    grid::{Direction as Dir, Grid, GridDisplay, MaybePOI, Point},
+    grid::{Direction as Dir, Grid, MaybePOI, Point},
     parse::*,
-    search::{GraphNode, a_star, dijkstra, floodstra},
+    search::{GraphNode, a_star},
 };
 
 #[derive(PartialEq)]
@@ -15,7 +15,7 @@ enum Tile {
 }
 
 #[derive(PartialEq)]
-enum POI {
+enum Poi {
     Robot,
     Shelter,
 }
@@ -24,14 +24,14 @@ struct ParseTile(char);
 impl MaybePOI for ParseTile {
     type Inner = Tile;
 
-    type POI = POI;
+    type POI = Poi;
 
     fn destruct(self) -> (Self::Inner, Option<Self::POI>) {
         match self.0 {
             '#' => (Tile::Wall, None),
             '.' => (Tile::Path, None),
-            '@' => (Tile::Path, Some(POI::Robot)),
-            'S' => (Tile::Path, Some(POI::Shelter)),
+            '@' => (Tile::Path, Some(Poi::Robot)),
+            'S' => (Tile::Path, Some(Poi::Shelter)),
             _ => unreachable!("invalid char"),
         }
     }
@@ -47,13 +47,13 @@ pub fn main(input: String, #[allow(unused_variables)] pt1: bool) {
         let (grid, pois) = grid.get_pois();
         let robots = pois
             .iter()
-            .filter(|(_, p)| *p == POI::Robot)
+            .filter(|(_, p)| *p == Poi::Robot)
             .map(|(p, _)| *p)
             .collect_vec();
 
         let goals = pois
             .iter()
-            .filter(|(_, p)| *p == POI::Shelter)
+            .filter(|(_, p)| *p == Poi::Shelter)
             .map(|(p, _)| *p)
             .collect_vec();
 

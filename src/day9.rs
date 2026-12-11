@@ -1,10 +1,9 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use itertools::Itertools;
 
 use crate::helpers::{
-    grid::{Direction as Dir, Grid, GridDisplay, Point},
-    parse::*,
+    grid::{Direction as Dir, Grid, GridDisplay, Point}, parse::*, search::{dijkstra, floodfill},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,23 +73,64 @@ pub fn main(input: String, #[allow(unused_variables)] pt1: bool) {
 
     let mut grid = parser.parse_full(&input).unwrap();
 
-    if pt1 {
-        populate_board(&mut grid);
+    println!("Initial populate");
+    let mut neighbours_known = HashMap::new();
+    let mut to_explore = vec![];
+    for (p, c) in grid.points() {
+        let mut n_decided = 0;
+        for dir in Dir::iter() {
+            let offset = dir.offset();
+            if grid.get(p + offset).is_none_or(|p| p.is_some()) {
+                n_decided += 1;
+            }
+        }
+        // println!("{p:?}: {n_decided}");
+        neighbours_known.insert(p, n_decided);
+        if n_decided >= 2 && c.is_none() {
+            to_explore.push(p);
+        }
+    }
+    populate_board(&mut grid, to_explore, true);
 
+    if pt1 {
         // println!("{grid}");
 
         println!("Time: {}", time_board(&grid));
         return;
     }
 
-    populate_board(&mut grid);
     while let Some(none_p) = { grid.points().find(|(_, p)| p.is_none()).map(|(p, _)| p) } {
-        println!("Guessing {none_p:?}");
-        let f = fits(&grid, none_p).collect_vec();
-        for option in f {
-            grid.insert(none_p, Some(option));
-            if populate_board(&mut grid) {
-                println!("{grid}");
+        let mut target_pos = none_p;
+        let mut last_dir = None;
+        println!("{grid}");
+        println!(
+            "Tiles remaining: {}",
+            grid.points().filter(|(_, p)| p.is_none()).count()
+        );
+        loop {
+            let f = fits(&grid, target_pos, false).collect_vec();
+            for option in f {
+                // println!("Guessing {target_pos:?} as {option:?}");
+                grid.insert(target_pos, Some(option));
+                if populate_board(
+                    &mut grid,
+                    Dir::iter().map(|d| target_pos + d.offset()).to_vec(),
+                    false,
+                ) {
+                    let exit_dir = Dir::iter()
+                        .iter()
+                        .find(|d| {
+                            option.outputs_to(**d)
+                                && last_dir.is_none_or(|l: Dir| l != d.opposite())
+                        })
+                        .copied()
+                        .unwrap();
+                    target_pos += exit_dir.offset();
+                    last_dir = Some(exit_dir);
+                    break;
+                }
+            }
+            if grid.get(target_pos).is_none_or(|g| g.is_some()) {
                 break;
             }
         }
@@ -113,7 +153,11 @@ fn time_board(grid: &Grid<Option<Tile>>) -> usize {
     time
 }
 
-fn fits(grid: &Grid<Option<Tile>>, point: Point) -> impl Iterator<Item = Tile> {
+fn fits(
+    grid: &Grid<Option<Tile>>,
+    point: Point,
+    ignore_partition: bool,
+) -> impl Iterator<Item = Tile> {
     let mut outputs = [None; 4];
     for (i, dir) in Dir::iter().iter().enumerate() {
         let neighbour = point + dir.offset();
@@ -123,38 +167,29 @@ fn fits(grid: &Grid<Option<Tile>>, point: Point) -> impl Iterator<Item = Tile> {
             Some(None) => (),
         }
     }
-    Tile::iter()
-        .into_iter()
-        .filter(move |t| {
-            Dir::iter().into_iter().enumerate().all(|(i, d)| {
-                if let Some(o) = outputs[i] {
-                    t.outputs_to(d) == o
-                } else {
-                    true
-                }
-            })
+    Tile::iter().into_iter().filter(move |t| {
+        Dir::iter().into_iter().enumerate().all(|(i, d)| {
+            if let Some(o) = outputs[i] {
+                t.outputs_to(d) == o
+            } else {
+                true
+            }
+        }) && (ignore_partition || {
+            Dir::iter()
+                .into_iter()
+                .enumerate()
+                .filter(|(i, d)| outputs[*i].is_none() && !t.outputs_to(*d))
+                .map(|(_, d)| point + d.offset())
+                .all(|target| detect_partition(grid, point, *t, target))
         })
-        .filter(move |t| detect_partition(grid, point, *t))
+    })
 }
 
-fn populate_board(grid: &mut Grid<Option<Tile>>) -> bool {
-    let mut neighbours_known = HashMap::new();
-    let mut to_explore = vec![];
-    for (p, c) in grid.points() {
-        let mut n_decided = 0;
-        for dir in Dir::iter() {
-            let offset = dir.offset();
-            if grid.get(p + offset).is_none_or(|p| p.is_some()) {
-                n_decided += 1;
-            }
-        }
-        // println!("{p:?}: {n_decided}");
-        neighbours_known.insert(p, n_decided);
-        if n_decided >= 2 && c.is_none() {
-            to_explore.push(p);
-        }
-    }
-
+fn populate_board(
+    grid: &mut Grid<Option<Tile>>,
+    mut to_explore: Vec<Point>,
+    ignore_partition: bool,
+) -> bool {
     let mut added = vec![];
     while let Some(p) = to_explore.pop() {
         if grid.get(p).is_none_or(|t| t.is_some()) {
@@ -165,7 +200,7 @@ fn populate_board(grid: &mut Grid<Option<Tile>>) -> bool {
 
         // println!("Outputs: {outputs:?}");
 
-        let possible = fits(grid, p).collect_vec();
+        let possible = fits(grid, p, ignore_partition).collect_vec();
 
         // println!("Possible: {possible:?}");
 
@@ -186,48 +221,39 @@ fn populate_board(grid: &mut Grid<Option<Tile>>) -> bool {
     true
 }
 
-fn detect_partition(grid: &Grid<Option<Tile>>, start: Point, stile: Tile) -> bool {
-    let mut seen: HashSet<Point> = HashSet::from_iter([start]);
-    let mut to_explore = vec![start];
-    while let Some(p) = to_explore.pop() {
-        let t = match grid.get(p) {
-            _ if p == start => &Some(stile),
-            Some(t) => t,
-            None => continue,
-        };
-        if start == Point(1, 4) {
-            println!("Looking at {p:?}");
-        }
-        for dir in Dir::iter().into_iter().filter(|d| match t {
-            None => true,
-            Some(t) => t.outputs_to(*d),
-        }) {
-            let neighbour = p + dir.offset();
-            if grid.get(neighbour).is_none_or(|t| match t {
-                None => false,
-                Some(t) => !t.outputs_to(dir.opposite()),
-            }) {
-                continue;
+fn detect_partition(grid: &Grid<Option<Tile>>, start: Point, stile: Tile, target: Point) -> bool {
+    dijkstra(
+        |pt| {
+            let tile = if pt == start {
+                Some(stile)
+            } else if let Some(t) = grid.get(pt) {
+                *t
+            } else {
+                return vec![];
+            };
+            let mut outputs = vec![];
+            for dir in match tile {
+                None => Dir::iter().to_vec(),
+                Some(t) => Dir::iter()
+                    .into_iter()
+                    .filter(|d| t.outputs_to(*d))
+                    .collect_vec(),
+            } {
+                let p = pt + dir.offset();
+                if let Some(t) = grid.get(p)
+                    && match t {
+                        None => true,
+                        Some(t) => t.outputs_to(dir.opposite()),
+                    }
+                {
+                    outputs.push((p, 1usize));
+                }
             }
-            if !seen.contains(&neighbour) {
-                seen.insert(p);
-                to_explore.push(neighbour);
-            }
-        }
-    }
-
-    if let Some(r) = grid
-        .points()
-        .find(|(p, t)| (!seen.contains(p)) && **t != Some(Tile::Block))
-    {
-        println!("Rejecting {stile:?}@{start:?}\n{grid}{r:?}");
-
-        true // TODO: switch this back so we can start rejectin' again
-    } else {
-        println!("Allowing {stile:?}@{start:?}\n{grid}{seen:?}");
-
-        true
-    }
+            outputs
+        },
+        start,
+        target
+    ).is_some()
 }
 
 impl GridDisplay for Option<Tile> {
