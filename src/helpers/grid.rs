@@ -402,10 +402,10 @@ impl<T> Grid<T> {
         })
     }
 
-    pub fn from_size_fill<F: Fn(Point) -> T>(
+    pub fn from_size_fill<F: FnMut(Point) -> T>(
         mut top_left: Point,
         mut bottom_right: Point,
-        fill: F,
+        mut fill: F,
     ) -> Self {
         // Ensure the top right and bottom left are actually in their respective orientations
         (top_left.0, bottom_right.0) = (
